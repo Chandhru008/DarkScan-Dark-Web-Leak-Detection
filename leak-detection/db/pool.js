@@ -1,16 +1,17 @@
-// db/pool.js — Supabase JS client
-const { createClient } = require('@supabase/supabase-js');
+// db/pool.js — MongoDB connection via Mongoose
+const mongoose = require('mongoose');
+const logger   = require('../utils/logger');
 
-const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_ANON_KEY
-);
+const connectDB = async () => {
+  const uri = process.env.MONGO_URI || 'mongodb://localhost:27017/darkweb_leaks';
 
-// Health-check shim
-const pool = {
-  query: async () => ({ rows: [{ '?column?': 1 }] }),
-  end:   async () => {},
-  on:    () => {},
+  try {
+    await mongoose.connect(uri);
+    logger.info('MongoDB connected successfully.', { uri: uri.replace(/\/\/.*@/, '//<credentials>@') });
+  } catch (err) {
+    logger.error('MongoDB connection failed.', { message: err.message });
+    throw err;
+  }
 };
 
-module.exports = { pool, supabase };
+module.exports = { connectDB, mongoose };

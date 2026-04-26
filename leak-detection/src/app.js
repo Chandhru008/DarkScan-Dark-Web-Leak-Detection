@@ -4,8 +4,9 @@ const { v4: uuidv4 } = require('uuid');
 const scanRoutes = require('../routes/scanRoutes');
 const { getHealth } = require('../controllers/healthController');
 const { getHistory } = require('../controllers/scanController');
-const { supabase }  = require('../db/pool');
-const logger        = require('../utils/logger');
+const Scan           = require('../db/models/Scan');
+const Leak           = require('../db/models/Leak');
+const logger         = require('../utils/logger');
 
 const app = express();
 const cors = require('cors');
@@ -25,30 +26,70 @@ app.get('/history', getHistory);
 app.use('/scan',    scanRoutes);
 app.use('/results', scanRoutes);
 
+// ── Stats — total credentials in DB ────────────────────────────────────
+app.get('/stats', async (req, res) => {
+  try {
+    const Credential = require('../db/models/Credential');
+    const totalCredentials = await Credential.countDocuments();
+    
+    // Count unique domains
+    const uniqueDomains = await Credential.distinct('domain');
+    
+    // Count unique emails (usernames that contain @)
+    const emailAgg = await Credential.aggregate([
+      { $match: { username: { $regex: '@', $options: 'i' } } },
+      { $group: { _id: '$username' } },
+      { $count: 'total' },
+    ]);
+    const uniqueEmails = emailAgg[0]?.total || 0;
+
+    // Get risk breakdown from leaks table
+    const Leak = require('../db/models/Leak');
+    const leaksByRisk = await Leak.aggregate([
+      { $group: { _id: { $toLower: '$risk_level' }, count: { $sum: 1 } } }
+    ]);
+    
+    const riskMap = {};
+    leaksByRisk.forEach(r => { riskMap[r._id] = r.count; });
+
+    res.json({
+      success: true,
+      totalCredentials,
+      uniqueDomains: uniqueDomains.length,
+      uniqueEmails,
+      riskBreakdown: {
+        critical: riskMap['critical'] || 0,
+        high:     riskMap['high'] || 0,
+        medium:   riskMap['medium'] || 0,
+        low:      riskMap['low'] || 0,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.post('/ingest', async (req, res) => {
   try {
     const { source, content, classification } = req.body;
     if (!content) return res.status(400).json({ error: 'content required' });
 
-    const scan_id = uuidv4();
-
-    await supabase.from('scans').insert({
-      id:          scan_id,
+    const scan = await Scan.create({
       query:       source || 'pipeline',
-      type:        'pipeline',
+      query_type:  'domain',
       leaks_found: classification?.types?.length > 0 ? 1 : 0,
-      created_at:  new Date().toISOString(),
+      status:      'completed',
     });
 
-    await supabase.from('leaks').insert({
-      scan_id,
+    await Leak.create({
+      scan_id:    scan._id,
       source,
       content,
       risk_level: classification?.severity || 'LOW',
       findings:   classification,
     });
 
-    res.status(202).json({ success: true, scan_id });
+    res.status(202).json({ success: true, scan_id: scan._id });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

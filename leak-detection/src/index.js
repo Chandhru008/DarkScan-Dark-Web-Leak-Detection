@@ -1,18 +1,16 @@
 // src/index.js
 require('dotenv').config();
 
-const app      = require('./app');
-const logger   = require('../utils/logger');
-const { supabase } = require('../db/pool');
+const app          = require('./app');
+const logger       = require('../utils/logger');
+const { connectDB } = require('../db/pool');
 
 const PORT = process.env.PORT || 3000;
 
 const start = async () => {
   try {
-    // Verify Supabase connectivity
-    const { error } = await supabase.from('scans').select('id').limit(1);
-    if (error) throw new Error(error.message);
-    logger.info('Supabase connection established.');
+    // Connect to MongoDB
+    await connectDB();
 
     const server = app.listen(PORT, () => {
       logger.info('Leak Detection API running', {
@@ -23,6 +21,8 @@ const start = async () => {
 
     const shutdown = async (signal) => {
       logger.info(`${signal} received — shutting down.`);
+      const mongoose = require('mongoose');
+      await mongoose.connection.close();
       server.close(() => process.exit(0));
     };
 

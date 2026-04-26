@@ -4,6 +4,8 @@ const scanService        = require('../services/scanService');
 const { validateScanInput } = require('../utils/validators');
 const { summariseRisk }     = require('../utils/riskSummary');
 const logger                = require('../utils/logger');
+const Scan                  = require('../db/models/Scan');
+const Leak                  = require('../db/models/Leak');
 
 /**
  * POST /scan
@@ -93,26 +95,20 @@ const getScanResults = async (req, res, next) => {
     next(err);
   }
 };
+
 const getHistory = async (req, res, next) => {
   try {
     const limit = Math.min(parseInt(req.query.limit) || 20, 100);
-    const { supabase } = require('../db/pool');
 
-    const { data: scans, error } = await supabase
-      .from('scans')
-      .select('*')
-      .order('created_at', { ascending: false })
-      .limit(limit);
-
-    if (error) throw new Error(error.message);
+    const scans = await Scan.find()
+      .sort({ created_at: -1 })
+      .limit(limit)
+      .lean();
 
     // Count leaks per scan
     const enriched = await Promise.all((scans || []).map(async (scan) => {
-      const { count } = await supabase
-        .from('leaks')
-        .select('*', { count: 'exact', head: true })
-        .eq('scan_id', scan.id);
-      return { ...scan, leaks_found: count || 0 };
+      const count = await Leak.countDocuments({ scan_id: scan._id });
+      return { ...scan, id: scan._id, leaks_found: count };
     }));
 
     return res.status(200).json({ success: true, history: enriched });
